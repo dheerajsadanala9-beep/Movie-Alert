@@ -246,19 +246,21 @@ def generate_booking_dates(cfg):
     ]
 def is_available_venue_any_date(page_text, cfg):
     """
-    Detect a target venue's booking links for any date.
-
-    Only use this with a movie-specific showtimes page.
-    A venue link alone is not proof that seats are bookable.
+    Detect movie-specific, theatre-specific seat-layout links.
+    Ignore cookie preferences and general theatre references.
     """
+    movie_id = cfg["booking_movie_id"]
     codes = cfg.get("venue_codes") or [cfg["venue_code"]]
 
     for code in codes:
         pattern = (
-            r"/cinemas/[^\"'\s<>]+/buytickets/"
+            r"/movies/[^\"'\s<>]+/seat-layout/"
+            + re.escape(movie_id)
+            + r"/"
             + re.escape(code)
-            + r"/(20\d{6})"
+            + r"/[^/\"'\s<>]+/20\d{6}"
         )
+
         if re.search(pattern, page_text, re.IGNORECASE):
             return True
 
