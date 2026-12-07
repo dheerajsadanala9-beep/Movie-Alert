@@ -3,5 +3,6 @@
   "movie": "Dune: Part Three (English)",
   "venue_code": "ALUC",
   "venue_label": "ALLU Cinemas: Kokapet, Hyderabad",
-  "target_url": "https://in.bookmyshow.com/movies/hyderabad/dune-part-three-english/buytickets/ET00491771/20261219"
+  "days_ahead": 21,
+  "url_template": "https://in.bookmyshow.com/movies/hyderabad/dune-part-three-english/buytickets/ET00491771/{date}"
 }
