@@ -299,18 +299,32 @@ def main():
     print(f"[{label}] available={available} (was {state.get('available')})")
 
     if available and not state.get("available"):
-        if cfg.get("detector") in ("bms_date", "venue_date"):
+        detector = cfg.get("detector")
+
+        if detector == "venue_any_date":
+            venue = cfg.get("venue_label") or cfg.get("venue_code")
+
+            msg = (
+                f"🎬 Booking availability detected!\n\n"
+                f"Movie: {cfg.get('movie', 'Movie')}\n"
+                f"Theatre: {venue}\n"
+                f"Date: Any available date\n\n"
+                f"Check showtimes:\n{cfg['target_url']}"
+            )
+
+        elif detector in ("bms_date", "venue_date"):
             rd = cfg["requested_date"]
             pretty = f"{rd[6:8]}-{rd[4:6]}-{rd[0:4]}"
             venue = cfg.get("venue_label") or cfg.get("venue_code") or ""
-            venue_line = f"Theatre: {venue}\n" if venue else ""
+
             msg = (
                 f"🎬 Booking just OPENED!\n\n"
                 f"{cfg.get('movie', 'Movie')}\n"
-                f"{venue_line}"
+                f"Theatre: {venue}\n"
                 f"Date: {pretty}\n\n"
                 f"Book here: {cfg['target_url']}"
             )
+
         else:
             msg = (
                 f"🎬 Booking is OPEN!\n\n"
@@ -318,7 +332,13 @@ def main():
                 f"Theatre: {cfg['theatre']}\n\n"
                 f"Book here: {cfg['target_url']}"
             )
-        send_telegram(cfg["telegram_bot_token"], cfg["telegram_chat_id"], msg)
+
+        send_telegram(
+            cfg["telegram_bot_token"],
+            cfg["telegram_chat_id"],
+            msg
+        )
+
         print(f"[{label}] notification sent")
 
     # Persist current state so we don't re-alert every run.
