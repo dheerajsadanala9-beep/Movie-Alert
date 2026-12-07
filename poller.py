@@ -90,8 +90,20 @@ def load_config():
     if cfg.get("url_template") and cfg.get("requested_date"):
         cfg["target_url"] = cfg["url_template"].format(date=cfg["requested_date"])
 
-    required = ["target_url", "telegram_bot_token", "telegram_chat_id"]
     detector = cfg.get("detector")
+
+    if detector == "venue_any_date":
+        required = [
+            "url_template",
+            "telegram_bot_token",
+            "telegram_chat_id"
+        ]
+    else:
+        required = [
+            "target_url",
+            "telegram_bot_token",
+            "telegram_chat_id"
+        ]
 
     if detector in ("bms_date", "venue_date"):
         required.append("requested_date")
