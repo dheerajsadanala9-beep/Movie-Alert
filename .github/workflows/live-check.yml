@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Fetch once via ScraperAPI and summarise
+      - name: Fetch once via ScraperAPI and show context
         env:
           SCRAPERAPI_KEY: ${{ secrets.SCRAPERAPI_KEY }}
           TARGET_URL: ${{ inputs.url }}
@@ -47,13 +47,18 @@ jobs:
 
           print("HTTP status:", status)
           print("Page length:", len(html))
-          print("Challenge markers:", bool(re.search(r"Attention Required|captcha|Just a moment", html, re.I)))
-          print("'seat-layout' occurrences:", html.count("seat-layout"))
-          print(f"'{venue}' occurrences:", html.count(venue))
 
-          pat = r"/seat-layout/(ET\d+)/" + re.escape(venue) + r"/(\d+)/(20\d{6})"
-          hits = re.findall(pat, html)
-          print("Seat-layout links for venue:", len(hits))
-          print("Event codes seen:", sorted({h[0] for h in hits}))
-          print("Dates seen:", sorted({h[2] for h in hits}))
+          def show(label, needle, width=110, limit=12):
+              print()
+              print("=====", label, "=====")
+              for i, m in enumerate(re.finditer(re.escape(needle), html)):
+                  if i >= limit:
+                      break
+                  s = html[max(0, m.start() - width): m.end() + width]
+                  s = re.sub(r"\s+", " ", s)
+                  s = re.sub(r"[A-Za-z0-9_\-\.%~]{40,}", "[long-value-removed]", s)
+                  print(f"[{i + 1}] {s}")
+
+          show("seat-layout", "seat-layout")
+          show(venue, venue)
           PY
