@@ -205,13 +205,38 @@ def is_available_venue_date(page_text, cfg):
     codes = cfg.get("venue_codes") or [cfg["venue_code"]]
     return any("/{}/{}".format(code, date) in page_text for code in codes)
 
+def is_available_venue_any_date(page_text, cfg):
+    """
+    Detect a target venue's booking links for any date.
+
+    Only use this with a movie-specific showtimes page.
+    A venue link alone is not proof that seats are bookable.
+    """
+    codes = cfg.get("venue_codes") or [cfg["venue_code"]]
+
+    for code in codes:
+        pattern = (
+            r"/cinemas/[^\"'\s<>]+/buytickets/"
+            + re.escape(code)
+            + r"/(20\d{6})"
+        )
+        if re.search(pattern, page_text, re.IGNORECASE):
+            return True
+
+    return False
 
 def is_available(page_text, cfg):
     detector = cfg.get("detector")
+
+    if detector == "venue_any_date":
+        return is_available_venue_any_date(page_text, cfg)
+
     if detector == "venue_date":
         return is_available_venue_date(page_text, cfg)
+
     if detector == "bms_date":
         return is_available_bms_date(page_text, cfg)
+
     return is_available_generic(page_text, cfg)
 
 
