@@ -1,0 +1,59 @@
+name: Live Positive Control
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "BMS booking page URL for a movie known to be showing at ALUC"
+        required: true
+      venue_code:
+        description: "Venue code"
+        required: true
+        default: "ALUC"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch once via ScraperAPI and summarise
+        env:
+          SCRAPERAPI_KEY: ${{ secrets.SCRAPERAPI_KEY }}
+          TARGET_URL: ${{ inputs.url }}
+          VENUE: ${{ inputs.venue_code }}
+        run: |
+          python3 - <<'PY'
+          import os, re, urllib.parse, urllib.request, urllib.error
+
+          api = "https://api.scraperapi.com/?" + urllib.parse.urlencode({
+              "api_key": os.environ["SCRAPERAPI_KEY"],
+              "country_code": "in",
+              "url": os.environ["TARGET_URL"],
+          })
+          venue = os.environ["VENUE"]
+
+          try:
+              with urllib.request.urlopen(api, timeout=90) as r:
+                  status, html = r.status, r.read().decode("utf-8", "replace")
+          except urllib.error.HTTPError as e:
+              print("HTTP error:", e.code)
+              raise SystemExit(1)
+          except Exception as e:
+              print("Request failed:", type(e).__name__)
+              raise SystemExit(1)
+
+          print("HTTP status:", status)
+          print("Page length:", len(html))
+          print("Challenge markers:", bool(re.search(r"Attention Required|captcha|Just a moment", html, re.I)))
+          print("'seat-layout' occurrences:", html.count("seat-layout"))
+          print(f"'{venue}' occurrences:", html.count(venue))
+
+          pat = r"/seat-layout/(ET\d+)/" + re.escape(venue) + r"/(\d+)/(20\d{6})"
+          hits = re.findall(pat, html)
+          print("Seat-layout links for venue:", len(hits))
+          print("Event codes seen:", sorted({h[0] for h in hits}))
+          print("Dates seen:", sorted({h[2] for h in hits}))
+          PY
