@@ -8,29 +8,31 @@ import poller
 with tempfile.TemporaryDirectory() as directory:
     state_path = Path(directory) / "state.json"
 
-    cfg = {
-        "detector": "venue_any_date",
-        "movie": "Dune: Part Three",
-        "venue_code": "ALUC",
-        "venue_label": "ALLU Cinemas: Kokapet",
-        "days_ahead": 2,
-        "url_template": "https://example.com/{date}",
-        "telegram_bot_token": "TEST_ONLY",
-        "telegram_chat_id": "TEST_ONLY"
-    }
+cfg = {
+    "detector": "venue_any_date",
+    "movie": "Dune: Part Three",
+    "booking_movie_id": "ET00526402",
+    "venue_code": "ALUC",
+    "venue_label": "ALLU Cinemas: Kokapet",
+    "days_ahead": 2,
+    "url_template": "https://example.com/{date}",
+    "telegram_bot_token": "TEST_ONLY",
+    "telegram_chat_id": "TEST_ONLY"
+}
 
     dates = poller.generate_booking_dates(cfg)
     assert len(dates) == 2
 
     sent = []
 
-    def fake_fetch(date_cfg):
-        if date_cfg["target_url"].endswith(dates[0]):
-            return (
-                '/cinemas/hyderabad/allu-cinemas-kokapet/'
-                f'buytickets/ALUC/{dates[0]}'
-            )
-        return "No booking available"
+def fake_fetch(date_cfg):
+    if date_cfg["target_url"].endswith(dates[0]):
+        return (
+            "/movies/hyderabad/seat-layout/"
+            f"ET00526402/ALUC/7518/{dates[0]}"
+        )
+
+    return "No booking available"
 
     def fake_send(token, chat_id, message):
         sent.append(message)
