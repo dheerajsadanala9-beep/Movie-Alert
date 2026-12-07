@@ -373,7 +373,8 @@ def main():
                 f"Movie: {cfg.get('movie', 'Movie')}\n"
                 f"Theatre: {venue}\n"
                 f"Date: Any available date\n\n"
-                f"Check showtimes:\n{cfg['target_url']}"
+            f"Check showtimes:\n"
+            f"{cfg['url_template'].format(date=matched_dates[0])}"
             )
 
         elif detector in ("bms_date", "venue_date"):
