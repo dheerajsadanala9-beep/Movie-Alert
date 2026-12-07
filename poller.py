@@ -90,12 +90,18 @@ def load_config():
 
     required = ["target_url", "telegram_bot_token", "telegram_chat_id"]
     detector = cfg.get("detector")
+
     if detector in ("bms_date", "venue_date"):
         required.append("requested_date")
-    elif detector != "venue_date":
+
+    if detector not in ("bms_date", "venue_date", "venue_any_date"):
         required.append("theatre")
-    if detector == "venue_date" and not (cfg.get("venue_code") or cfg.get("venue_codes")):
-        sys.exit("venue_date detector needs 'venue_code' or 'venue_codes'")
+
+    if detector in ("venue_date", "venue_any_date"):
+        if not (cfg.get("venue_code") or cfg.get("venue_codes")):
+            sys.exit(
+                f"{detector} requires 'venue_code' or 'venue_codes'"
+            )
     missing = [k for k in required if not cfg.get(k)]
     if missing:
         sys.exit(f"Missing required config: {', '.join(missing)}")
