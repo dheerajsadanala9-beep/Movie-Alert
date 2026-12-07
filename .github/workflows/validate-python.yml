@@ -23,3 +23,5 @@ jobs:
 
       - name: Test venue detector
         run: python3 test_detector.py
+      - name: Test complete watcher offline
+        run: python3 test_integration.py
