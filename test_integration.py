@@ -19,7 +19,7 @@ def test_complete_watcher():
             "days_ahead": 2,
             "url_template": "https://example.com/{date}",
             "telegram_bot_token": "TEST_ONLY",
-            "telegram_chat_id": "TEST_ONLY"
+            "telegram_chat_id": "TEST_ONLY",
         }
 
         dates = poller.generate_booking_dates(cfg)
@@ -30,7 +30,8 @@ def test_complete_watcher():
         def fake_fetch(date_cfg):
             date = date_cfg["target_url"].rsplit("/", 1)[-1]
 
-            if date == datesreturn (
+            if date == dates[0]:
+                return (
                     "/movies/hyderabad/seat-layout/"
                     f"ET00526402/ALUC/7518/{date}"
                 )
@@ -44,9 +45,9 @@ def test_complete_watcher():
             patch.object(poller, "load_config", return_value=cfg),
             patch.object(poller, "STATE_PATH", state_path),
             patch.object(poller, "fetch", side_effect=fake_fetch),
-            patch.object(poller, "send_telegram", side_effect=fake_send)
+            patch.object(poller, "send_telegram", side_effect=fake_send),
         ):
-            # First execution: availability detected
+            # First run: booking detected
             assert poller.main() == 0
             assert len(sent) == 1
 
@@ -55,11 +56,11 @@ def test_complete_watcher():
             assert "ALLU Cinemas" in sent[0]
             assert dates[0] in sent[0]
 
-            # Second execution: no duplicate notification
+            # Second run: no duplicate notification
             assert poller.main() == 0
             assert len(sent) == 1
 
-        # Verify saved availability state
+        # Verify state persistence
         state = json.loads(
             state_path.read_text(encoding="utf-8")
         )
