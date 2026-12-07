@@ -141,12 +141,19 @@ def is_available_venue_date(page_text, cfg):
 
 
 def generate_booking_dates(cfg):
-    """Rolling list of dates (India time), starting today."""
+    """
+    Dates to check (India time). Starts at cfg['start_date'] (YYYYMMDD) when it
+    is later than today, otherwise today. Covers 'days_ahead' consecutive days.
+    """
     days = int(cfg.get("days_ahead", 1))
     if not 1 <= days <= 31:
         raise ValueError("days_ahead must be between 1 and 31")
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-    return [(today + timedelta(days=i)).strftime("%Y%m%d") for i in range(days)]
+    start = today
+    if cfg.get("start_date"):
+        configured = datetime.strptime(str(cfg["start_date"]), "%Y%m%d").date()
+        start = max(today, configured)
+    return [(start + timedelta(days=i)).strftime("%Y%m%d") for i in range(days)]
 
 
 VENUE_CARD = re.compile(r'"type"\s*:\s*"venue-card"')
