@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
 """
-Ticket-booking watcher.
+Ticket-booking watcher (BookMyShow -> Telegram).
 
-Polls a URL (a BookMyShow / District showtimes page, or an internal API
-request you grabbed from your browser's DevTools) and sends a Telegram
-message the moment a given theatre appears with booking open.
-
-State is tracked in state.json so you get alerted on the *transition*
-to "available" instead of on every run.
-
-Everything is driven by config.json (and/or environment variables), so
-nothing site-specific is hardcoded -- if BookMyShow/District change their
-markup you only edit config, not code.
+Config-driven: edit config.json to watch another movie/theatre.
+Alerts only on the False -> True transition (state kept in state.json).
 """
 
 import json
@@ -19,11 +11,11 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 import urllib.parse
 from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -31,25 +23,13 @@ ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", ROOT / "config.json"))
 STATE_PATH = Path(os.environ.get("STATE_PATH", ROOT / "state.json"))
 
-# Look like a real Chrome on Windows -- BMS rejects obvious bots.
 DEFAULT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     ),
-    "Accept": (
-        "text/html,application/xhtml+xml,application/xml;q=0.9,"
-        "image/avif,image/webp,*/*;q=0.8"
-    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
-    "Upgrade-Insecure-Requests": "1",
-    "sec-ch-ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
-    "sec-ch-ua-mobile": "?0",
-    "sec-ch-ua-platform": '"Windows"',
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "same-origin",
-    "Sec-Fetch-User": "?1",
 }
 
 
@@ -68,7 +48,6 @@ def save_json(path, data):
 def load_config():
     cfg = load_json(CONFIG_PATH, default={}) or {}
 
-    # Environment variables override the file (used by GitHub Actions secrets).
     env_map = {
         "TARGET_URL": "target_url",
         "THEATRE": "theatre",
@@ -84,26 +63,16 @@ def load_config():
     if os.environ.get("HEADERS_JSON"):
         cfg["headers"] = json.loads(os.environ["HEADERS_JSON"])
 
-    # The BMS date is embedded in the URL, so build the URL from the template
-    # and the (possibly overridden) requested_date. Set REQUESTED_DATE=20260717
-    # to point everything at the 17th for a live end-to-end test.
     if cfg.get("url_template") and cfg.get("requested_date"):
         cfg["target_url"] = cfg["url_template"].format(date=cfg["requested_date"])
 
     detector = cfg.get("detector")
+    required = ["telegram_bot_token", "telegram_chat_id"]
 
     if detector == "venue_any_date":
-        required = [
-            "url_template",
-            "telegram_bot_token",
-            "telegram_chat_id"
-        ]
+        required.append("url_template")
     else:
-        required = [
-            "target_url",
-            "telegram_bot_token",
-            "telegram_chat_id"
-        ]
+        required.append("target_url")
 
     if detector in ("bms_date", "venue_date"):
         required.append("requested_date")
@@ -113,9 +82,8 @@ def load_config():
 
     if detector in ("venue_date", "venue_any_date"):
         if not (cfg.get("venue_code") or cfg.get("venue_codes")):
-            sys.exit(
-                f"{detector} requires 'venue_code' or 'venue_codes'"
-            )
+            sys.exit(f"{detector} requires 'venue_code' or 'venue_codes'")
+
     missing = [k for k in required if not cfg.get(k)]
     if missing:
         sys.exit(f"Missing required config: {', '.join(missing)}")
@@ -133,20 +101,7 @@ def send_telegram(token, chat_id, text):
 
 
 def fetch(cfg):
-    """
-    Fetch the target URL from an India egress when configured.
-
-    BookMyShow blocks non-India / datacenter IPs (e.g. GitHub's US runners),
-    so a plain request from CI gets a 403. Two ways to route through India:
-
-    * SCRAPERAPI_KEY  -- routes via ScraperAPI with country_code=in and solves
-                         anti-bot. Easiest for CI. Set it as a repo secret.
-    * PROXY_URL       -- a standard http(s) proxy string, e.g.
-                         "http://user:pass@in-proxy-host:port".
-
-    With neither set, it makes a direct request with browser headers plus a
-    cookie warm-up -- enough only when running from an India IP.
-    """
+    """Fetch cfg['target_url'] via ScraperAPI (India IP) or PROXY_URL, else direct."""
     headers = dict(DEFAULT_HEADERS)
     headers.update(cfg.get("headers", {}))
 
@@ -161,254 +116,175 @@ def fetch(cfg):
 
     proxy = os.environ.get("PROXY_URL")
     proxies = {"http": proxy, "https": proxy} if proxy else None
-
-    session = requests.Session()
-    session.headers.update(headers)
-
-    # Warm-up: hit the homepage first to pick up cookies (helps soft bot checks).
-    try:
-        session.get("https://in.bookmyshow.com/", timeout=30, proxies=proxies)
-    except requests.RequestException:
-        pass
-
-    resp = session.get(
-        cfg["target_url"],
-        timeout=30,
-        proxies=proxies,
-        headers={"Referer": "https://in.bookmyshow.com/explore/movies-chennai"},
+    resp = requests.get(
+        cfg["target_url"], headers=headers, timeout=30, proxies=proxies
     )
     resp.raise_for_status()
     return resp.text
 
 
 def is_available_bms_date(page_text, cfg):
-    """
-    BookMyShow-specific detector for "a given date has opened for booking".
-
-    BMS only renders showtimes for the date currently being displayed, and it
-    silently falls back to the nearest available date when you request a date
-    that hasn't opened yet. So the requested date (e.g. 20260720) sits at a
-    low ~3 count (just the date-strip navigation) until it opens, at which
-    point its showtimes render and it becomes the *dominant* date token.
-
-    Rule: open when the requested date is the most-referenced date token on
-    the page and it clears a small floor (well above strip-only noise).
-    """
-    requested = cfg["requested_date"]  # e.g. "20260720"
+    requested = cfg["requested_date"]
     floor = cfg.get("min_references", 10)
-
     tokens = re.findall(r"20\d{6}", page_text)
     if not tokens:
         return False
-
     counts = Counter(tokens)
     top_date, _ = counts.most_common(1)[0]
-    requested_count = counts.get(requested, 0)
-
-    return top_date == requested and requested_count >= floor
+    return top_date == requested and counts.get(requested, 0) >= floor
 
 
 def is_available_venue_date(page_text, cfg):
-    """
-    Theatre-specific detector: is a given venue bookable on a given date?
-
-    BMS renders a per-venue booking link like
-        /cinemas/chennai/<slug>/buytickets/<venueCode>/<date>
-    only when that venue has live shows for that exact date. Because the date
-    is baked into the link, it can't be confused with the silent fallback
-    (a fallback page carries /<code>/<fallbackDate>, not /<code>/<ourDate>).
-
-    Set venue_code (one) or venue_codes (list). With a list, it's open when
-    ANY of them is bookable for the date.
-    """
     date = cfg["requested_date"]
     codes = cfg.get("venue_codes") or [cfg["venue_code"]]
     return any("/{}/{}".format(code, date) in page_text for code in codes)
+
+
 def generate_booking_dates(cfg):
-    """
-    Generate upcoming booking dates automatically.
-
-    Uses India's local date.
-    The number of days is configurable.
-    """
-    days = int(cfg.get("days_ahead", 14))
-
+    """Rolling list of dates (India time), starting today."""
+    days = int(cfg.get("days_ahead", 1))
     if not 1 <= days <= 31:
         raise ValueError("days_ahead must be between 1 and 31")
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    return [(today + timedelta(days=i)).strftime("%Y%m%d") for i in range(days)]
 
-    today = datetime.now(
-        ZoneInfo("Asia/Kolkata")
-    ).date()
 
-    return [
-        (today + timedelta(days=i)).strftime("%Y%m%d")
-        for i in range(days)
-    ]
+VENUE_CARD = re.compile(r'"type"\s*:\s*"venue-card"')
+
+
 def is_available_venue_any_date(page_text, cfg):
     """
-    Detect movie-specific, theatre-specific seat-layout links.
-    Ignore cookie preferences and general theatre references.
+    True when the movie's showtimes page contains a venue-card for the target
+    venue that holds at least one showtime card.
+
+    Real page structure (taken from a live page):
+      {"type":"venue-card","additionalData":{"venueCode":"ALUC",...}, ...
+         ... "showtime_card_viewed" ... "id":"ALUC"}, {"type":"venue-card", ...
+    Cookie values, header links and favourite-venue entries are ignored
+    because they are not inside a venue-card that contains showtime cards.
     """
-    movie_id = cfg["booking_movie_id"]
     codes = cfg.get("venue_codes") or [cfg["venue_code"]]
 
     for code in codes:
-        pattern = (
-            r"/movies/[^\"'\s<>]+/seat-layout/"
-            + re.escape(movie_id)
-            + r"/"
-            + re.escape(code)
-            + r"/[^/\"'\s<>]+/20\d{6}"
+        start = re.compile(
+            r'"type"\s*:\s*"venue-card"\s*,\s*"additionalData"\s*:\s*\{\s*'
+            r'"venueCode"\s*:\s*"' + re.escape(code) + r'"'
         )
-
-        if re.search(pattern, page_text, re.IGNORECASE):
-            return True
+        for m in start.finditer(page_text):
+            nxt = VENUE_CARD.search(page_text, m.end())
+            segment = page_text[m.end(): nxt.start() if nxt else len(page_text)]
+            if "showtime_card_viewed" in segment:
+                return True
 
     return False
 
-def is_available(page_text, cfg):
-    detector = cfg.get("detector")
-
-    if detector == "venue_any_date":
-        return is_available_venue_any_date(page_text, cfg)
-
-    if detector == "venue_date":
-        return is_available_venue_date(page_text, cfg)
-
-    if detector == "bms_date":
-        return is_available_bms_date(page_text, cfg)
-
-    return is_available_generic(page_text, cfg)
-
 
 def is_available_generic(page_text, cfg):
-    """
-    Booking is considered OPEN for the target theatre when the theatre name
-    is present AND at least one 'booking is live' signal is present.
-
-    Matching is case-insensitive and ignores extra whitespace so small
-    formatting differences don't cause misses.
-    """
     haystack = re.sub(r"\s+", " ", page_text).lower()
-
     theatre = re.sub(r"\s+", " ", cfg["theatre"]).lower().strip()
     if theatre not in haystack:
         return False
-
-    # If the movie name is configured, require it too (avoids false hits when
-    # the theatre is listed for other movies).
     movie = cfg.get("movie")
-    if movie:
-        if re.sub(r"\s+", " ", movie).lower().strip() not in haystack:
-            return False
-
-    # Signals that booking is actually live rather than "coming soon".
+    if movie and re.sub(r"\s+", " ", movie).lower().strip() not in haystack:
+        return False
     open_signals = cfg.get(
         "open_signals",
         ["book tickets", "book now", '"showtimes"', "showtime", "select seats"],
     )
-    # Signals that it's NOT yet open -- if present near-exclusively, treat as closed.
     closed_signals = cfg.get("closed_signals", ["notify me", "coming soon"])
-
     has_open = any(s.lower() in haystack for s in open_signals)
     only_closed = any(s.lower() in haystack for s in closed_signals) and not has_open
-
     return has_open and not only_closed
+
+
+def is_available(page_text, cfg):
+    detector = cfg.get("detector")
+    if detector == "venue_any_date":
+        return is_available_venue_any_date(page_text, cfg)
+    if detector == "venue_date":
+        return is_available_venue_date(page_text, cfg)
+    if detector == "bms_date":
+        return is_available_bms_date(page_text, cfg)
+    return is_available_generic(page_text, cfg)
+
+
+def build_message(cfg, matched_dates):
+    detector = cfg.get("detector")
+    venue = cfg.get("venue_label") or cfg.get("venue_code") or ""
+
+    if detector == "venue_any_date":
+        link = cfg["url_template"].format(date=matched_dates[0])
+        return (
+            "🎬 Tickets look OPEN!\n\n"
+            f"{cfg.get('movie', 'Movie')}\n"
+            f"Theatre: {venue}\n\n"
+            f"Check and book:\n{link}"
+        )
+
+    if detector in ("bms_date", "venue_date"):
+        rd = cfg["requested_date"]
+        pretty = f"{rd[6:8]}-{rd[4:6]}-{rd[0:4]}"
+        return (
+            "🎬 Booking just OPENED!\n\n"
+            f"{cfg.get('movie', 'Movie')}\n"
+            f"Theatre: {venue}\n"
+            f"Date: {pretty}\n\n"
+            f"Book here: {cfg['target_url']}"
+        )
+
+    return (
+        "🎬 Booking is OPEN!\n\n"
+        f"{cfg.get('movie', 'Movie')}\n"
+        f"Theatre: {cfg['theatre']}\n\n"
+        f"Book here: {cfg['target_url']}"
+    )
 
 
 def main():
     cfg = load_config()
     state = load_json(STATE_PATH, default={"available": False}) or {"available": False}
 
-    target_desc = cfg.get("theatre") or cfg.get("requested_date", "target")
-    label = f"{cfg.get('movie', 'movie')} @ {target_desc}"
-
+    label = f"{cfg.get('movie', 'movie')} @ {cfg.get('venue_label') or cfg.get('theatre') or 'target'}"
     available = False
     matched_dates = []
-    failed_dates = []
+    failed = 0
 
     if cfg.get("detector") == "venue_any_date":
-        dates = generate_booking_dates(cfg)
-
-        for date in dates:
+        for date in generate_booking_dates(cfg):
             date_cfg = dict(cfg)
-            date_cfg["target_url"] = cfg["url_template"].format(
-                date=date
-            )
-
+            date_cfg["target_url"] = cfg["url_template"].format(date=date)
             try:
                 page = fetch(date_cfg)
-                if is_available(page, date_cfg):
-                    matched_dates.append(date)
-
             except requests.RequestException as exc:
-                failed_dates.append(date)
+                failed += 1
                 print(f"Fetch failed for {date}: {type(exc).__name__}")
+                continue
+            if is_available(page, date_cfg):
+                matched_dates.append(date)
+                break  # one confirmed date is enough; saves requests
 
-        if failed_dates:
-            print(
-                f"Incomplete scan: {len(failed_dates)} dates failed"
-            )
+        if failed and not matched_dates:
+            print("Incomplete scan; state not updated")
             return 1
-
         available = bool(matched_dates)
-        print(f"Matching dates: {matched_dates}")
-
     else:
         try:
             page = fetch(cfg)
         except requests.RequestException as exc:
             print(f"[{label}] fetch failed: {type(exc).__name__}")
             return 1
-
         available = is_available(page, cfg)
+
     print(f"[{label}] available={available} (was {state.get('available')})")
 
     if available and not state.get("available"):
-        detector = cfg.get("detector")
-
-        if detector == "venue_any_date":
-            venue = cfg.get("venue_label") or cfg.get("venue_code")
-
-            msg = (
-                f"🎬 Booking availability detected!\n\n"
-                f"Movie: {cfg.get('movie', 'Movie')}\n"
-                f"Theatre: {venue}\n"
-                f"Date: Any available date\n\n"
-            f"Check showtimes:\n"
-            f"{cfg['url_template'].format(date=matched_dates[0])}"
-            )
-
-        elif detector in ("bms_date", "venue_date"):
-            rd = cfg["requested_date"]
-            pretty = f"{rd[6:8]}-{rd[4:6]}-{rd[0:4]}"
-            venue = cfg.get("venue_label") or cfg.get("venue_code") or ""
-
-            msg = (
-                f"🎬 Booking just OPENED!\n\n"
-                f"{cfg.get('movie', 'Movie')}\n"
-                f"Theatre: {venue}\n"
-                f"Date: {pretty}\n\n"
-                f"Book here: {cfg['target_url']}"
-            )
-
-        else:
-            msg = (
-                f"🎬 Booking is OPEN!\n\n"
-                f"{cfg.get('movie', 'Movie')}\n"
-                f"Theatre: {cfg['theatre']}\n\n"
-                f"Book here: {cfg['target_url']}"
-            )
-
         send_telegram(
             cfg["telegram_bot_token"],
             cfg["telegram_chat_id"],
-            msg
+            build_message(cfg, matched_dates),
         )
-
         print(f"[{label}] notification sent")
 
-    # Persist current state so we don't re-alert every run.
     if available != state.get("available"):
         state["available"] = available
         state["checked_at"] = int(time.time())
