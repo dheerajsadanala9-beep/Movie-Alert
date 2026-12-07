@@ -1,8 +1,8 @@
 {
   "detector": "venue_any_date",
-  "movie": "Dune: Part Three (English)",
+  "movie": "TEST - Avengers",
   "venue_code": "ALUC",
   "venue_label": "ALLU Cinemas: Kokapet, Hyderabad",
   "days_ahead": 1,
-  "url_template": "https://in.bookmyshow.com/movies/hyderabad/dune-part-three/buytickets/ET00526402/{date}?etCodes=*&language=english&refEventCode=ET00526402"
+  "url_template": "https://in.bookmyshow.com/movies/hyderabad/avengers-doomsday/buytickets/ET00526317/20261217?etCodes=*&language=hindi&refEventCode=ET00526317"
 }
