@@ -19,6 +19,8 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import urllib.parse
 from collections import Counter
 from pathlib import Path
@@ -210,7 +212,26 @@ def is_available_venue_date(page_text, cfg):
     date = cfg["requested_date"]
     codes = cfg.get("venue_codes") or [cfg["venue_code"]]
     return any("/{}/{}".format(code, date) in page_text for code in codes)
+def generate_booking_dates(cfg):
+    """
+    Generate upcoming booking dates automatically.
 
+    Uses India's local date.
+    The number of days is configurable.
+    """
+    days = int(cfg.get("days_ahead", 14))
+
+    if not 1 <= days <= 31:
+        raise ValueError("days_ahead must be between 1 and 31")
+
+    today = datetime.now(
+        ZoneInfo("Asia/Kolkata")
+    ).date()
+
+    return [
+        (today + timedelta(days=i)).strftime("%Y%m%d")
+        for i in range(days)
+    ]
 def is_available_venue_any_date(page_text, cfg):
     """
     Detect a target venue's booking links for any date.
