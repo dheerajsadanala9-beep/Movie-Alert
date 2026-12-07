@@ -1,0 +1,37 @@
+name: Validate Booking Workflow
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Python and JSON
+        run: |
+          python3 -m py_compile poller.py
+          python3 -m json.tool config.json > /dev/null
+          python3 -m json.tool state.json > /dev/null
+
+      - name: Check booking configuration
+        run: |
+          python3 - <<'PY'
+          import json
+
+          with open("config.json", encoding="utf-8") as f:
+              cfg = json.load(f)
+
+          assert cfg["detector"] == "venue_any_date"
+          assert cfg["venue_code"] == "ALUC"
+          assert "{date}" in cfg["url_template"]
+          assert 1 <= int(cfg["days_ahead"]) <= 31
+
+          print("Booking configuration validated successfully")
+          PY
