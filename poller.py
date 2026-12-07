@@ -321,8 +321,6 @@ def main():
     target_desc = cfg.get("theatre") or cfg.get("requested_date", "target")
     label = f"{cfg.get('movie', 'movie')} @ {target_desc}"
 
-    try:
-        page = fetch(cfg)
     available = False
     matched_dates = []
     failed_dates = []
