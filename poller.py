@@ -323,12 +323,45 @@ def main():
 
     try:
         page = fetch(cfg)
-    except requests.RequestException as exc:
-        # Transient network/blocking errors shouldn't crash the workflow.
-        print(f"[{label}] fetch failed: {exc}")
-        return 0
+    available = False
+    matched_dates = []
+    failed_dates = []
 
-    available = is_available(page, cfg)
+    if cfg.get("detector") == "venue_any_date":
+        dates = generate_booking_dates(cfg)
+
+        for date in dates:
+            date_cfg = dict(cfg)
+            date_cfg["target_url"] = cfg["url_template"].format(
+                date=date
+            )
+
+            try:
+                page = fetch(date_cfg)
+                if is_available(page, date_cfg):
+                    matched_dates.append(date)
+
+            except requests.RequestException as exc:
+                failed_dates.append(date)
+                print(f"Fetch failed for {date}: {type(exc).__name__}")
+
+        if failed_dates:
+            print(
+                f"Incomplete scan: {len(failed_dates)} dates failed"
+            )
+            return 1
+
+        available = bool(matched_dates)
+        print(f"Matching dates: {matched_dates}")
+
+    else:
+        try:
+            page = fetch(cfg)
+        except requests.RequestException as exc:
+            print(f"[{label}] fetch failed: {type(exc).__name__}")
+            return 1
+
+        available = is_available(page, cfg)
     print(f"[{label}] available={available} (was {state.get('available')})")
 
     if available and not state.get("available"):
